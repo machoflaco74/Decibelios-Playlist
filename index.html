@@ -4,24 +4,90 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Decibelios Playlist v1.1.0</title>
+  <style>
+    :root {
+      --bg: #111318;
+      --panel: #1b1f27;
+      --border: #2e3542;
+      --text: #eef2f7;
+      --muted: #9aa5b4;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 18px;
+      padding: 14px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    h1 { font-size: 1.15rem; margin: 0 auto 0 0; }
+    button, input[type="file"]::file-selector-button {
+      background: #272e3a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #081018; font-weight: 600; border: none; }
+    .clip-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    .clip-title { font-weight: 600; margin-bottom: 10px; color: var(--accent); }
+    .track-row {
+      display: grid;
+      grid-template-columns: 260px 1fr auto auto;
+      gap: 10px;
+      align-items: center;
+      padding: 8px 0;
+      border-top: 1px solid #252b36;
+    }
+    .track-row:first-of-type { border-top: none; }
+    .muted-state { opacity: 0.45; }
+    .solo-active { background: #eab308; color: #111; border-color: #eab308; font-weight: 700; }
+    .note { color: var(--muted); font-size: 0.85rem; margin-top: 8px; }
+  </style>
 </head>
 <body>
-  <input id="fileInput" type="file" accept=".mp3,.wav,.ogg,.flac,audio/*" multiple />
-  <button id="playBtn" type="button">Reproducir</button>
-  <button id="stopBtn" type="button">Detener</button>
-  <div id="mixerTracks"></div>
+  <header>
+    <h1>Decibelios Playlist v1.1.0</h1>
+    <input id="fileInput" type="file" accept=".mp3,.wav,.ogg,.flac,audio/*" multiple />
+    <button id="playBtn" class="primary" type="button">Reproducir</button>
+    <button id="stopBtn" type="button">Detener</button>
+    <button id="clearBtn" type="button">Limpiar</button>
+  </header>
+
+  <main id="mixerTracks"></main>
+  <p class="note">
+    Cada canal decodificado se separa en un track independiente (sin downmix a mono). Si un archivo MP3 viene codificado en estéreo, verás L y R separados; para 5.1 real usa archivos multicanal compatibles con el decodificador del sistema.
+  </p>
 
   <script>
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     let audioCtx = null;
     let masterGain = null;
     let loadedClips = [];
-    let isPlaying = false;
 
     function getChannelLabel(index, total) {
       if (total === 1) return "Canal 1 (Mono)";
       if (total === 2) return index === 0 ? "Canal 1 (L / Izq)" : "Canal 2 (R / Der)";
-      const surroundNames = ["L", "R", "C", "LFE", "Ls", "Rs"];
+      const surroundNames = ["L", "R", "C", "LFE", "Ls", "Rs", "Lb", "Rb"];
       return `Canal ${index + 1} (${surroundNames[index] || "CH"})`;
     }
 
@@ -30,7 +96,7 @@
         audioCtx = new AudioCtx();
         masterGain = audioCtx.createGain();
         masterGain.gain.value = 1.0;
-        // Evitar que el destino fuerce downmix a 1 canal
+
         audioCtx.destination.channelCountMode = "explicit";
         const maxCh = audioCtx.destination.maxChannelCount || 2;
         audioCtx.destination.channelCount = Math.min(maxCh, 8);
@@ -45,20 +111,17 @@
       ensureAudioContext();
       const buffer = await audioCtx.decodeAudioData(await file.arrayBuffer());
       const channels = buffer.numberOfChannels;
-
-      // Construir tracks independientes (1 por canal real del archivo)
       const tracks = [];
+
       for (let ch = 0; ch < channels; ch++) {
-        // Extraer solo el canal `ch` a un AudioBuffer mono dedicado
         const singleBuf = audioCtx.createBuffer(1, buffer.length, buffer.sampleRate);
         singleBuf.copyToChannel(buffer.getChannelData(ch), 0);
 
         const gainNode = audioCtx.createGain();
         gainNode.gain.value = 1.0;
 
-        const panNode = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
-        if (panNode) {
-          // En estéreo: L a -1, R a +1; en multicanal: centro (0) para que cada track sea editable
+        if (audioCtx.createStereoPanner) {
+          const panNode = audioCtx.createStereoPanner();
           panNode.pan.value = channels === 2 ? (ch === 0 ? -1 : 1) : 0;
           gainNode.connect(panNode);
           panNode.connect(masterGain);
@@ -67,13 +130,13 @@
         }
 
         tracks.push({
-          id: `${file.name}-ch-${ch}`,
+          id: `${file.name}-ch-${ch}-${crypto.randomUUID?.() || Math.random()}`,
           name: `${file.name} — ${getChannelLabel(ch, channels)}`,
           buffer: singleBuf,
           gainNode,
-          panNode,
           muted: false,
           solo: false,
+          volume: 1,
           source: null
         });
       }
@@ -84,9 +147,9 @@
     function refreshSoloMuteState() {
       const allTracks = loadedClips.flatMap(c => c.tracks);
       const anySolo = allTracks.some(t => t.solo);
-      for (const t of allTracks) {
-        const active = anySolo ? t.solo : !t.muted;
-        t.gainNode.gain.value = active ? Number(t.slider?.value ?? 1) : 0;
+      for (const track of allTracks) {
+        const active = anySolo ? track.solo : !track.muted;
+        track.gainNode.gain.value = active ? track.volume : 0;
       }
     }
 
@@ -95,54 +158,58 @@
       container.innerHTML = "";
 
       for (const clip of loadedClips) {
-        const group = document.createElement("div");
-        group.style.border = "1px solid #444";
-        group.style.padding = "10px";
-        group.style.marginBottom = "10px";
-        group.innerHTML = `<strong>${clip.fileName}</strong> (${clip.channels} canal(es) detectados)`;
+        const card = document.createElement("section");
+        card.className = "clip-card";
+
+        const title = document.createElement("div");
+        title.className = "clip-title";
+        title.textContent = `${clip.fileName} (${clip.channels} canal${clip.channels === 1 ? "" : "es"})`;
+        card.appendChild(title);
 
         for (const track of clip.tracks) {
           const row = document.createElement("div");
-          row.style.display = "flex";
-          row.style.gap = "8px";
-          row.style.alignItems = "center";
-          row.style.marginTop = "6px";
+          row.className = "track-row";
 
           const label = document.createElement("span");
           label.textContent = track.name;
-          label.style.minWidth = "240px";
+          if (track.muted) label.classList.add("muted-state");
 
           const slider = document.createElement("input");
           slider.type = "range";
           slider.min = "0";
           slider.max = "1.5";
           slider.step = "0.01";
-          slider.value = "1";
-          track.slider = slider;
-          slider.addEventListener("input", refreshSoloMuteState);
+          slider.value = String(track.volume);
+          slider.addEventListener("input", () => {
+            track.volume = Number(slider.value);
+            refreshSoloMuteState();
+          });
 
           const muteBtn = document.createElement("button");
           muteBtn.type = "button";
           muteBtn.textContent = "Mute";
+          if (track.muted) muteBtn.classList.add("muted-state");
           muteBtn.addEventListener("click", () => {
             track.muted = !track.muted;
-            muteBtn.style.opacity = track.muted ? "0.5" : "1";
+            renderMixer();
             refreshSoloMuteState();
           });
 
           const soloBtn = document.createElement("button");
           soloBtn.type = "button";
           soloBtn.textContent = "Solo";
+          if (track.solo) soloBtn.classList.add("solo-active");
           soloBtn.addEventListener("click", () => {
             track.solo = !track.solo;
-            soloBtn.style.opacity = track.solo ? "1" : "0.6";
+            renderMixer();
             refreshSoloMuteState();
           });
 
           row.append(label, slider, muteBtn, soloBtn);
-          group.appendChild(row);
+          card.appendChild(row);
         }
-        container.appendChild(group);
+
+        container.appendChild(card);
       }
     }
 
@@ -156,10 +223,10 @@
           }
         }
       }
-      isPlaying = false;
     }
 
     function playAll() {
+      if (!loadedClips.length) return;
       ensureAudioContext();
       stopAll();
       const startTime = audioCtx.currentTime + 0.05;
@@ -173,7 +240,6 @@
         }
       }
       refreshSoloMuteState();
-      isPlaying = true;
     }
 
     document.getElementById("fileInput").addEventListener("change", async (e) => {
@@ -183,10 +249,16 @@
         loadedClips.push(clip);
       }
       renderMixer();
+      e.target.value = "";
     });
 
     document.getElementById("playBtn").addEventListener("click", playAll);
     document.getElementById("stopBtn").addEventListener("click", stopAll);
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      stopAll();
+      loadedClips = [];
+      renderMixer();
+    });
   </script>
 </body>
 </html>
