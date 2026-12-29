@@ -16,7 +16,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -30,12 +30,13 @@ jobs:
 
       - name: Instalar Tauri CLI
         shell: bash
-        run: npm init -y && npm install --save-dev @tauri-apps/cli@2
+        run: npm install --save-dev @tauri-apps/cli@2
 
       - name: Crear archivos base de Tauri
         shell: bash
         run: |
           mkdir -p src-tauri/src src-tauri/icons
+          printf 'fn main() { tauri_build::build(); }\n' > src-tauri/build.rs
           printf '[package]\nname = "decibelios-playlist"\nversion = "1.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", features = [] }\n\n[dependencies]\ntauri = { version = "2", features = [] }\n' > src-tauri/Cargo.toml
           printf '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n  tauri::Builder::default().run(tauri::generate_context!()).expect("error while running tauri application");\n}\n' > src-tauri/src/main.rs
           printf '{\n  "$schema": "https://schema.tauri.app/config/2",\n  "productName": "Decibelios Playlist",\n  "version": "1.0.0",\n  "identifier": "com.decibelios.playlist",\n  "build": { "frontendDist": "../www" },\n  "app": { "windows": [{ "title": "Decibelios Playlist", "width": 1200, "height": 800 }] },\n  "bundle": { "active": true, "targets": "all" }\n}\n' > src-tauri/tauri.conf.json
