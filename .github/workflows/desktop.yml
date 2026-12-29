@@ -22,83 +22,33 @@ jobs:
 
       - name: Instalar dependencias de Linux
         if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
 
       - name: Preparar carpeta web
         shell: bash
-        run: |
-          mkdir -p www
-          cp index.html www/index.html
+        run: mkdir -p www && cp index.html www/index.html
 
-      - name: Crear proyecto Tauri mínimo si no existe
+      - name: Instalar Tauri CLI
+        shell: bash
+        run: npm init -y && npm install --save-dev @tauri-apps/cli@2
+
+      - name: Crear archivos base de Tauri
         shell: bash
         run: |
-          npm init -y
-          npm install --save-dev @tauri-apps/cli@2
-          if [ ! -d "src-tauri" ]; then
-            mkdir -p src-tauri/src src-tauri/icons
-            cat << 'EOF' > src-tauri/Cargo.toml
-[package]
-name = "decibelios-playlist"
-version = "1.0.0"
-edition = "2021"
+          mkdir -p src-tauri/src src-tauri/icons
+          printf '[package]\nname = "decibelios-playlist"\nversion = "1.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", features = [] }\n\n[dependencies]\ntauri = { version = "2", features = [] }\n' > src-tauri/Cargo.toml
+          printf '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n  tauri::Builder::default().run(tauri::generate_context!()).expect("error while running tauri application");\n}\n' > src-tauri/src/main.rs
+          printf '{\n  "$schema": "https://schema.tauri.app/config/2",\n  "productName": "Decibelios Playlist",\n  "version": "1.0.0",\n  "identifier": "com.decibelios.playlist",\n  "build": { "frontendDist": "../www" },\n  "app": { "windows": [{ "title": "Decibelios Playlist", "width": 1200, "height": 800 }] },\n  "bundle": { "active": true, "targets": "all" }\n}\n' > src-tauri/tauri.conf.json
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
-
-[dependencies]
-tauri = { version = "2", features = [] }
-EOF
-            cat << 'EOF' > src-tauri/src/main.rs
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
-fn main() {
-  tauri::Builder::default()
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
-}
-EOF
-            cat << 'EOF' > src-tauri/tauri.conf.json
-{
-  "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Decibelios Playlist",
-  "version": "1.0.0",
-  "identifier": "com.decibelios.playlist",
-  "build": {
-    "frontendDist": "../www"
-  },
-  "app": {
-    "windows": [
-      {
-        "title": "Decibelios Playlist",
-        "width": 1200,
-        "height": 800
-      }
-    ]
-  },
-  "bundle": {
-    "active": true,
-    "targets": "all"
-  }
-}
-EOF
-          fi
-
-      - name: Generar iconos desde icon.png
+      - name: Generar iconos si existe icon.png
         shell: bash
-        run: |
-          if [ -f "icon.png" ]; then
-            npx tauri icon icon.png
-          else
-            npx tauri signer --help >/dev/null 2>&1 || true
-          fi
+        run: if [ -f "icon.png" ]; then npx tauri icon icon.png; fi
 
       - name: Compilar instaladores
+        shell: bash
         run: npx tauri build
 
-      - name: Subir artefactos Linux (.AppImage / .deb)
+      - name: Subir artefactos Linux
         if: matrix.platform == 'ubuntu-22.04'
         uses: actions/upload-artifact@v4
         with:
@@ -107,7 +57,7 @@ EOF
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/deb/*.deb
 
-      - name: Subir artefactos Windows (.exe / .msi)
+      - name: Subir artefactos Windows
         if: matrix.platform == 'windows-latest'
         uses: actions/upload-artifact@v4
         with:
