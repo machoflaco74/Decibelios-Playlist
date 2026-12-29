@@ -41,9 +41,9 @@ jobs:
           printf '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n  tauri::Builder::default().run(tauri::generate_context!()).expect("error while running tauri application");\n}\n' > src-tauri/src/main.rs
           printf '{\n  "$schema": "https://schema.tauri.app/config/2",\n  "productName": "Decibelios Playlist",\n  "version": "1.0.0",\n  "identifier": "com.decibelios.playlist",\n  "build": { "frontendDist": "../www" },\n  "app": { "windows": [{ "title": "Decibelios Playlist", "width": 1200, "height": 800 }] },\n  "bundle": { "active": true, "targets": "all" }\n}\n' > src-tauri/tauri.conf.json
 
-      - name: Generar iconos si existe icon.png
+      - name: Generar iconos si icon.png es válido
         shell: bash
-        run: if [ -f "icon.png" ]; then npx tauri icon icon.png; fi
+        run: if [ -f "icon.png" ]; then npx tauri icon icon.png || echo "Aviso: icon.png no es un PNG válido, usando icono base"; fi
 
       - name: Compilar instaladores
         shell: bash
