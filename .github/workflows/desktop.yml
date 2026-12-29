@@ -24,7 +24,7 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
 
       - name: Preparar carpeta web
         shell: bash
@@ -32,27 +32,67 @@ jobs:
           mkdir -p www
           cp index.html www/index.html
 
-      - name: Instalar Tauri CLI
-        run: npm install --save-dev @tauri-apps/cli@2
-
-      - name: Inicializar Tauri si no existe
+      - name: Crear proyecto Tauri mínimo si no existe
         shell: bash
         run: |
+          npm init -y
+          npm install --save-dev @tauri-apps/cli@2
           if [ ! -d "src-tauri" ]; then
-            npx tauri init --ci \
-              --app-name "Decibelios Playlist" \
-              --window-title "Decibelios Playlist" \
-              --frontend-dist "../www" \
-              --dev-url "" \
-              --before-dev-command "" \
-              --before-build-command ""
+            mkdir -p src-tauri/src src-tauri/icons
+            cat << 'EOF' > src-tauri/Cargo.toml
+[package]
+name = "decibelios-playlist"
+version = "1.0.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+EOF
+            cat << 'EOF' > src-tauri/src/main.rs
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn main() {
+  tauri::Builder::default()
+    .run(tauri::generate_context!())
+    .expect("error while running tauri application");
+}
+EOF
+            cat << 'EOF' > src-tauri/tauri.conf.json
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Decibelios Playlist",
+  "version": "1.0.0",
+  "identifier": "com.decibelios.playlist",
+  "build": {
+    "frontendDist": "../www"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Decibelios Playlist",
+        "width": 1200,
+        "height": 800
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all"
+  }
+}
+EOF
           fi
 
-      - name: Generar iconos (si existe icon.png)
+      - name: Generar iconos desde icon.png
         shell: bash
         run: |
           if [ -f "icon.png" ]; then
             npx tauri icon icon.png
+          else
+            npx tauri signer --help >/dev/null 2>&1 || true
           fi
 
       - name: Compilar instaladores
