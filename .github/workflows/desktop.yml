@@ -39,23 +39,55 @@ jobs:
           printf 'fn main() { tauri_build::build(); }\n' > src-tauri/build.rs
           printf '[package]\nname = "decibelios-playlist"\nversion = "1.0.0"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2", features = [] }\n\n[dependencies]\ntauri = { version = "2", features = [] }\n' > src-tauri/Cargo.toml
           printf '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n  tauri::Builder::default().run(tauri::generate_context!()).expect("error while running tauri application");\n}\n' > src-tauri/src/main.rs
-          printf '{\n  "$schema": "https://schema.tauri.app/config/2",\n  "productName": "Decibelios Playlist",\n  "version": "1.0.0",\n  "identifier": "com.decibelios.playlist",\n  "build": { "frontendDist": "../www" },\n  "app": { "windows": [{ "title": "Decibelios Playlist", "width": 1200, "height": 800 }] },\n  "bundle": { "active": true, "targets": "all" }\n}\n' > src-tauri/tauri.conf.json
+          printf '{\n  "$schema": "https://schema.tauri.app/config/2",\n  "productName": "Decibelios Playlist",\n  "version": "1.0.0",\n  "identifier": "com.decibelios.playlist",\n  "build": { "frontendDist": "../www" },\n  "app": { "windows": [{ "title": "Decibelios Playlist", "width": 1200, "height": 800 }] },\n  "bundle": { "active": true, "targets": "all", "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"] }\n}\n' > src-tauri/tauri.conf.json
 
-      - name: Generar iconos (con respaldo si falla icon.png)
+      - name: Generar iconos válidos (Windows .ico y Linux .png)
         shell: bash
         run: |
           ICON_OK=0
-          if [ -f "icon.png" ] && npx tauri icon icon.png; then
+          if [ -f "icon.png" ] && npx tauri icon icon.png -d src-tauri/icons; then
             ICON_OK=1
           fi
-          if [ "$ICON_OK" -eq 0 ]; then
-            node -e '
-              const fs = require("fs");
-              const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-              for (const name of ["32x32.png", "128x128.png", "128x128@2x.png", "icon.ico", "icon.icns"]) {
-                fs.writeFileSync("src-tauri/icons/" + name, png);
-              }
-            '
+          if [ "$ICON_OK" -eq 0 ] || [ ! -f "src-tauri/icons/icon.ico" ] || [ ! -f "src-tauri/icons/128x128@2x.png" ]; then
+            python3 - << 'PY'
+            import os, struct, zlib
+
+            out_dir = "src-tauri/icons"
+            os.makedirs(out_dir, exist_ok=True)
+
+            def make_png(size, rgba=(30, 30, 40, 255)):
+                r, g, b, a = rgba
+                row = bytes([r, g, b, a]) * size
+                raw = bytearray()
+                for _ in range(size):
+                    raw.append(0)
+                    raw.extend(row)
+                def chunk(tag, data):
+                    return (
+                        struct.pack("!I", len(data))
+                        + tag
+                        + data
+                        + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+                    )
+                ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
+                idat = zlib.compress(bytes(raw), level=6)
+                return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+            p32 = make_png(32)
+            p128 = make_png(128)
+            p256 = make_png(256)
+            p512 = make_png(512)
+
+            with open(os.path.join(out_dir, "32x32.png"), "wb") as f: f.write(p32)
+            with open(os.path.join(out_dir, "128x128.png"), "wb") as f: f.write(p128)
+            with open(os.path.join(out_dir, "128x128@2x.png"), "wb") as f: f.write(p256)
+            with open(os.path.join(out_dir, "icon.png"), "wb") as f: f.write(p512)
+
+            header = struct.pack("<HHH", 0, 1, 1)
+            entry = struct.pack("<BBBBHHII", 32, 32, 0, 0, 1, 32, len(p32), 22)
+            with open(os.path.join(out_dir, "icon.ico"), "wb") as f:
+                f.write(header + entry + p32)
+            PY
           fi
 
       - name: Compilar instaladores
@@ -63,7 +95,7 @@ jobs:
         run: npx tauri build
 
       - name: Subir artefactos Linux
-        if: matrix.platform == 'ubuntu-22.04'
+        if: always() && matrix.platform == 'ubuntu-22.04'
         uses: actions/upload-artifact@v4
         with:
           name: decibelios-playlist-linux
@@ -72,7 +104,7 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
 
       - name: Subir artefactos Windows
-        if: matrix.platform == 'windows-latest'
+        if: always() && matrix.platform == 'windows-latest'
         uses: actions/upload-artifact@v4
         with:
           name: decibelios-playlist-windows
