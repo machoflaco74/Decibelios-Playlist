@@ -44,50 +44,71 @@ jobs:
       - name: Generar iconos válidos (Windows .ico y Linux .png)
         shell: bash
         run: |
-          ICON_OK=0
-          if [ -f "icon.png" ] && npx tauri icon icon.png -d src-tauri/icons; then
-            ICON_OK=1
+          if [ -f "icon.png" ]; then
+            npx tauri icon icon.png -o src-tauri/icons || true
           fi
-          if [ "$ICON_OK" -eq 0 ] || [ ! -f "src-tauri/icons/icon.ico" ] || [ ! -f "src-tauri/icons/128x128@2x.png" ]; then
-            python3 - << 'PY'
-            import os, struct, zlib
+          if [ ! -f "src-tauri/icons/icon.ico" ] || [ ! -f "src-tauri/icons/32x32.png" ] || [ ! -f "src-tauri/icons/128x128@2x.png" ]; then
+            node -e '
+              const fs = require("fs");
+              const zlib = require("zlib");
+              const dir = "src-tauri/icons";
+              fs.mkdirSync(dir, { recursive: true });
 
-            out_dir = "src-tauri/icons"
-            os.makedirs(out_dir, exist_ok=True)
+              const crcTable = new Uint32Array(256);
+              for (let n = 0; n < 256; n++) {
+                let c = n;
+                for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+                crcTable[n] = c >>> 0;
+              }
+              function crc32(buf) {
+                let c = 0xffffffff;
+                for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+                return (c ^ 0xffffffff) >>> 0;
+              }
+              function chunk(type, data) {
+                const t = Buffer.from(type, "ascii");
+                const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+                const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+                return Buffer.concat([len, t, data, crc]);
+              }
+              function makePng(size, rgba = [30, 30, 40, 255]) {
+                const row = Buffer.alloc(1 + size * 4);
+                row[0] = 0;
+                for (let x = 0; x < size; x++) {
+                  const p = 1 + x * 4;
+                  row[p] = rgba[0]; row[p + 1] = rgba[1]; row[p + 2] = rgba[2]; row[p + 3] = rgba[3];
+                }
+                const raw = Buffer.concat(Array.from({ length: size }, () => row));
+                const ihdr = Buffer.alloc(13);
+                ihdr.writeUInt32BE(size, 0); ihdr.writeUInt32BE(size, 4);
+                ihdr[8] = 8; ihdr[9] = 6;
+                const idat = zlib.deflateSync(raw);
+                return Buffer.concat([
+                  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+                  chunk("IHDR", ihdr),
+                  chunk("IDAT", idat),
+                  chunk("IEND", Buffer.alloc(0))
+                ]);
+              }
 
-            def make_png(size, rgba=(30, 30, 40, 255)):
-                r, g, b, a = rgba
-                row = bytes([r, g, b, a]) * size
-                raw = bytearray()
-                for _ in range(size):
-                    raw.append(0)
-                    raw.extend(row)
-                def chunk(tag, data):
-                    return (
-                        struct.pack("!I", len(data))
-                        + tag
-                        + data
-                        + struct.pack("!I", zlib.crc32(tag + data) & 0xFFFFFFFF)
-                    )
-                ihdr = struct.pack("!IIBBBBB", size, size, 8, 6, 0, 0, 0)
-                idat = zlib.compress(bytes(raw), level=6)
-                return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+              const p32 = makePng(32);
+              const p128 = makePng(128);
+              const p256 = makePng(256);
+              const p512 = makePng(512);
 
-            p32 = make_png(32)
-            p128 = make_png(128)
-            p256 = make_png(256)
-            p512 = make_png(512)
+              fs.writeFileSync(`${dir}/32x32.png`, p32);
+              fs.writeFileSync(`${dir}/128x128.png`, p128);
+              fs.writeFileSync(`${dir}/128x128@2x.png`, p256);
+              fs.writeFileSync(`${dir}/icon.png`, p512);
 
-            with open(os.path.join(out_dir, "32x32.png"), "wb") as f: f.write(p32)
-            with open(os.path.join(out_dir, "128x128.png"), "wb") as f: f.write(p128)
-            with open(os.path.join(out_dir, "128x128@2x.png"), "wb") as f: f.write(p256)
-            with open(os.path.join(out_dir, "icon.png"), "wb") as f: f.write(p512)
-
-            header = struct.pack("<HHH", 0, 1, 1)
-            entry = struct.pack("<BBBBHHII", 32, 32, 0, 0, 1, 32, len(p32), 22)
-            with open(os.path.join(out_dir, "icon.ico"), "wb") as f:
-                f.write(header + entry + p32)
-            PY
+              const header = Buffer.alloc(6);
+              header.writeUInt16LE(0, 0); header.writeUInt16LE(1, 2); header.writeUInt16LE(1, 4);
+              const entry = Buffer.alloc(16);
+              entry[0] = 32; entry[1] = 32;
+              entry.writeUInt16LE(1, 4); entry.writeUInt16LE(32, 6);
+              entry.writeUInt32LE(p32.length, 8); entry.writeUInt32LE(22, 12);
+              fs.writeFileSync(`${dir}/icon.ico`, Buffer.concat([header, entry, p32]));
+            '
           fi
 
       - name: Compilar instaladores
