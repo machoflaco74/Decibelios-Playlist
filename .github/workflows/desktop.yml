@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: npm install --save-dev @tauri-apps/cli@2
 
-      - name: Crear archivos base de Tauri (v1.1.0 + Español)
+      - name: Crear archivos base de Tauri
         shell: bash
         run: |
           mkdir -p src-tauri/src src-tauri/icons
